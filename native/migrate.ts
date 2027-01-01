@@ -1,6 +1,7 @@
 // Schema migrations and the import of a D1 database. Both use the table `d1_migrations` of Wrangler,
 // so an imported database continues with the next migration.
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -41,8 +42,7 @@ export function migrate(db: DatabaseSync, dir: string) {
  */
 export function importD1(source: string, target: string, dir: string) {
   for (const path of [target, `${target}-wal`]) if (existsSync(path)) throw new Error(`${path} already exists`);
-  const temporary = `${target}.import`;
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(temporary + suffix, { force: true });
+  const temporary = `${target}.import-${randomUUID()}`;
   const isSqlite = readFileSync(source).subarray(0, 15).toString() === "SQLite format 3";
   const before: Record<string, number> = {};
   if (isSqlite) {
@@ -72,11 +72,10 @@ export function importD1(source: string, target: string, dir: string) {
     const wrong = report.filter((row) => row.table !== "d1_migrations" && row.source !== row.imported);
     if (wrong.length) throw new Error(`Row counts differ: ${JSON.stringify(wrong)}`);
     db.close();
-    renameSync(temporary, target);
+    linkSync(temporary, target); // unlike a rename, this fails if another import was faster
     return report;
-  } catch (error) {
+  } finally {
     if (db.isOpen) db.close();
-    rmSync(temporary, { force: true });
-    throw error;
+    for (const suffix of ["", "-journal", "-wal", "-shm"]) rmSync(temporary + suffix, { force: true });
   }
 }

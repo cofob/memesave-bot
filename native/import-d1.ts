@@ -1,6 +1,6 @@
-import { existsSync, linkSync, mkdtempSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 import { importD1 } from "./migrate.ts";
 
 export const migrations = fileURLToPath(new URL("../migrations/", import.meta.url));
@@ -10,16 +10,7 @@ export function importDatabase(source: string, destination: string, dir = migrat
   if (["", "-wal", "-shm", "-journal"].some((suffix) => existsSync(target + suffix))) {
     throw new Error("Target database already exists");
   }
-  const staging = mkdtempSync(join(dirname(target), ".d1-import-"));
-  try {
-    const database = join(staging, "database");
-    const report = importD1(source, database, dir);
-    // A hard link publishes atomically without replacing a target created during the import.
-    linkSync(database, target);
-    return report;
-  } finally {
-    rmSync(staging, { recursive: true, force: true });
-  }
+  return importD1(source, target, dir);
 }
 
 if (import.meta.main) {
