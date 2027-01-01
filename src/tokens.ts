@@ -33,9 +33,9 @@ export const deleteToken = async (db: D1Database, userId: number, id: string) =>
   !!(await db.prepare("DELETE FROM api_tokens WHERE id = ? AND user_id = ? RETURNING id").bind(id, userId).first());
 
 /** The user and access of a token. */
-export async function tokenUser(db: D1Database, token: string) {
+export async function tokenUser(db: D1Database, token: string, trackUse = true) {
   const row = await db
-    .prepare("UPDATE api_tokens SET used_at = unixepoch() WHERE hash = ? RETURNING user_id, write")
+    .prepare(trackUse ? "UPDATE api_tokens SET used_at = unixepoch() WHERE hash = ? RETURNING user_id, write" : "SELECT user_id, write FROM api_tokens WHERE hash = ?")
     .bind(await sha256(token))
     .first<{ user_id: number; write: number }>();
   const user = row && (await getUser(db, row.user_id));

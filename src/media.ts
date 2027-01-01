@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import type { Meme } from "./db";
 import type { Env } from "./env";
+import { readOnly } from "./read-only";
 
 export interface Media {
   bytes: ArrayBuffer;
@@ -78,6 +79,7 @@ export async function memeMedia(env: Env, m: MediaMeme, variant: Variant): Promi
   const fileId = v === "preview" ? m.preview_file_id : m.file_id;
   if (!fileId) throw new Error(`No ${v} for meme ${m.id}`);
   const media = await downloadTelegram(env, fileId, fallback);
+  if (readOnly(env)) return media;
   const newKey = v === "preview" ? previewKey(`memes/${m.id}/file`) : fileKey(`memes/${m.id}/file`, media.mime);
   await env.MEDIA.put(newKey, media.bytes, { httpMetadata: { contentType: media.mime } });
   await env.DB.prepare(`UPDATE memes SET ${v === "preview" ? "r2_preview" : "r2_file"} = ? WHERE id = ?`).bind(newKey, m.id).run();

@@ -7,6 +7,7 @@ import type { Analyzer } from "./analysis";
 import type { Live } from "./live";
 
 export interface Env {
+  READ_ONLY?: string;
   DB: D1Database;
   VECTORS: Vectorize;
   MEDIA: R2Bucket; // permanent copies of all media; "tmp/" expires after 7 days

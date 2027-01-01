@@ -1,5 +1,6 @@
 import { botApi } from "./botapi";
 import type { User as TgUser } from "grammy/types";
+import { readOnly } from "./read-only";
 import { resolveUser } from "./auth";
 import { ALBUM_FIRST, albumSizes, visible, deleteMeme, deleteMemes, getMeme, getUser, recordUse, storageFull, type Kind, type Meme, type User } from "./db";
 import { insertMeme, type AddedVia } from "./ingest/receive";
@@ -190,12 +191,12 @@ export async function tagCounts(env: Env, user: User) {
 async function authUser(req: Request, env: Env): Promise<{ user: User; token?: { write: boolean }; via: AddedVia; name?: string } | null> {
   const header = req.headers.get("Authorization") ?? "";
   if (header.startsWith(`Bearer ${TOKEN_PREFIX}`)) {
-    const t = await tokenUser(env.DB, header.slice(7));
+    const t = await tokenUser(env.DB, header.slice(7), !readOnly(env));
     return t && { user: t.user, token: { write: t.write }, via: "api" };
   }
   if (header.startsWith("tma ")) {
     const from = await checkInitData(env.BOT_TOKEN, header.slice(4));
-    const user = from && (await resolveUser(env, from))?.user;
+    const user = from && (readOnly(env) ? await getUser(env.DB, from.id) : (await resolveUser(env, from))?.user);
     return user ? { user, via: "miniapp", name: from.first_name } : null;
   }
   const userId = await readSession(env, getCookie(req, "session"));
