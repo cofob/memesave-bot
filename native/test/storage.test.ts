@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OAuthStore } from "../kv";
-import { JOBS_QUEUE, SqliteQueue } from "../queue";
+import { JOBS_QUEUE, SqliteQueue, UPLOADS_QUEUE } from "../queue";
 import { S3Bucket } from "../s3";
 import { Qdrant, importVectors } from "../qdrant";
 import { checkObjects, sourceInventory } from "../check-objects";
@@ -51,16 +51,29 @@ it("persists delays, retries, successful acks and crash recovery", async () => {
       for (const msg of messages) {
         expect(msg.body).toBe("first");
         calls.push(msg.attempts);
-        if (msg.attempts === 1) msg.retry();
+        if (msg.attempts === 2) msg.retry();
         else msg.ack();
       }
     });
-    await vi.waitFor(() => expect(calls).toEqual([1, 2]));
+    await vi.waitFor(() => expect(calls).toEqual([2, 3]));
     expect((await store.binding(JOBS_QUEUE).metrics()).backlogCount).toBe(1);
   } finally {
     await store.stop();
     store.close();
   }
+});
+
+it("dead-letters a message that stopped the process on its last attempt", async () => {
+  const path = join(dir, "queue.sqlite");
+  const first = new SqliteQueue(path);
+  await first.binding<string>(UPLOADS_QUEUE).send("poison");
+  first.close();
+  const raw = new DatabaseSync(path);
+  try {
+    raw.exec("UPDATE queue SET running = 1, attempts = 11");
+    new SqliteQueue(path).close();
+    expect(raw.prepare("SELECT queue, running FROM queue").get()).toEqual({ queue: "memesave-tgupload-dlq", running: 0 });
+  } finally { raw.close(); }
 });
 
 it("dead-letters exhausted jobs and drains a running delivery before stopping", async () => {

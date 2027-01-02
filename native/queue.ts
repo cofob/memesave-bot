@@ -6,6 +6,7 @@ type QueueName = typeof JOBS_QUEUE | typeof UPLOADS_QUEUE;
 type Stored = { id: string; created: number; body: string; attempts: number };
 type Decision = { ack: true } | { delay: number };
 
+const maxAttempts = 11;
 const limits = {
   [JOBS_QUEUE]: { size: 5, concurrency: 30, deadLetter: "memesave-dlq" },
   [UPLOADS_QUEUE]: { size: 1, concurrency: 1, deadLetter: "memesave-tgupload-dlq" },
@@ -26,8 +27,12 @@ export class SqliteQueue {
         due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, running INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS queue_due ON queue(queue, running, due);
-      UPDATE queue SET running = 0, attempts = max(0, attempts - 1) WHERE running = 1;
     `);
+    // An interrupted delivery counts as an attempt, so a message that stops the process cannot repeat forever.
+    for (const [name, { deadLetter }] of Object.entries(limits)) {
+      this.db.prepare("UPDATE queue SET running = 0, queue = iif(attempts >= ?, ?, queue) WHERE queue = ? AND running = 1")
+        .run(maxAttempts, deadLetter, name);
+    }
   }
 
   binding<T>(name: QueueName): Queue<T> {
@@ -151,7 +156,7 @@ export class SqliteQueue {
         const decision = decisions.get(row.id);
         if (decision ? "ack" in decision : succeeded) {
           this.db.prepare("DELETE FROM queue WHERE id = ?").run(row.id);
-        } else if (row.attempts >= 11) {
+        } else if (row.attempts >= maxAttempts) {
           this.db.prepare("UPDATE queue SET queue = ?, running = 0 WHERE id = ?").run(limits[name].deadLetter, row.id);
         } else {
           const delay = decision && "delay" in decision ? decision.delay : 30;

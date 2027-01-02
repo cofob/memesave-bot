@@ -144,7 +144,8 @@ async function start(values: NodeJS.ProcessEnv) {
       if (file) return file;
     }
     const request = fromHttp(req, res, env.PUBLIC_URL, internal ? undefined : config.proxy) as Parameters<typeof worker.fetch>[0];
-    return requestSignal.run(request.signal, () => worker.fetch(request, env, ctx));
+    // Only reads stop with the client. A write and its background work must finish.
+    return request.method === "GET" ? requestSignal.run(request.signal, () => worker.fetch(request, env, ctx)) : worker.fetch(request, env, ctx);
   };
   const handler = (internal: boolean) => async (req: IncomingMessage, res: ServerResponse) => {
     try {
