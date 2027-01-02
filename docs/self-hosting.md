@@ -4,18 +4,22 @@ Memesave runs as one Node 26 service. The process serves the web app. Zip import
 
 ## Build and run
 
+Use a release archive for `x86_64` or `aarch64`. Verify it with `sha256sum -c SHA256SUMS --ignore-missing` and extract into an empty directory. Install Node 26, FFmpeg and ffprobe on the server. Keep the archive's directory layout. [Releases](https://github.com/cofob/memesave-bot/releases)
+
+To build the archive from a checkout, install Go and run the same commands as CI.
+
     bun install --frozen-lockfile
     npm run build:native
     sh scripts/build-helpers.sh
-    npm run start:native
-
-Build the helpers with Go for the server architecture. Package the application and all three binaries together.
-
-    tar -czf dist/memesave-linux.tar.gz dist/native.mjs dist/helpers app/dist migrations
-
-Install Node 26, FFmpeg and ffprobe on the server. Keep the archive's directory layout when you extract it. Keep the `native/` TypeScript tools and their installed dependencies on a machine that can run imports.
+    sh scripts/package-native.sh
 
 Run `node dist/native.mjs` as a dedicated systemd user, with an absolute `WorkingDirectory`, an `EnvironmentFile` readable only by the service operator, and `UMask=0077`. Use `KillMode=mixed`, `TimeoutStopSec=100s` and `Restart=on-failure`. Systemd must stop the full control group if the service fails to finish. Use a single writable state directory on local storage. It contains `memesave.sqlite`, `oauth.sqlite`, `queue.sqlite` and `helpers.sqlite`. Take consistent backups of SQLite, including WAL state, along with S3 and Qdrant.
+
+The container uses the same bundle. To import a D1 dump into its volume, give UID 10001 read access to the dump, mount it read-only and use the `import` command.
+
+    docker run --rm -v memesave:/data -v "$PWD/dump.sql:/dump.sql:ro" ghcr.io/cofob/memesave-bot:VERSION import /dump.sql
+
+Standard releases publish full version, major/minor and `latest` tags for each image. Release candidates publish only their full version tag. Set the intended visibility of all three packages on GitHub after their first publication. [GitHub Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 
 Point nginx at the configured listen socket and use `GET /healthz` for liveness. Forward WebSocket upgrades for `/app/live/`. Set `client_max_body_size 100m` and allow at least 60 seconds for webhook responses. If forwarding a client IP, overwrite the configured header at nginx with the verified client address. Restrict direct access to the service socket. Configure egress controls on scraper and cobalt as well, since those services fetch links on users' behalf.
 
@@ -50,9 +54,9 @@ The service runs the existing 15-minute cron. It also deletes expired OAuth entr
 
 3. Export final D1, OAuth KV and Vectorize snapshots. Keep the dumps private. Use a fresh state directory for the import and an empty Qdrant collection.
 
-       node native/import-d1.ts DUMP.sql "$STATE_DIR/memesave.sqlite"
-       node native/kv.ts OAUTH.json "$STATE_DIR/oauth.sqlite"
-       node native/qdrant.ts VECTORS.ndjson
+       node dist/native.mjs import DUMP.sql
+       node dist/native.mjs import-kv OAUTH.json
+       node dist/native.mjs import-vectors VECTORS.ndjson
 
    The D1 command also accepts a SQLite file. It checks row counts, integrity and foreign keys before publishing and refuses to replace an existing target. The OAuth import preserves key expiry and skips expired keys. The vector import streams NDJSON, checks the exact count, and compares a sample of values after cosine normalization. If a failed vector import left points in the collection, use a fresh collection and rerun the import.
 
@@ -60,7 +64,7 @@ The service runs the existing 15-minute cron. It also deletes expired OAuth entr
 
        rclone copy r2:SOURCE_BUCKET s3:TARGET_BUCKET --metadata --checksum
        rclone lsjson r2:SOURCE_BUCKET --recursive --files-only > r2-inventory.json
-       node native/check-objects.ts "$STATE_DIR/memesave.sqlite" r2-inventory.json private-object-report.json
+       node dist/native.mjs check-objects "$STATE_DIR/memesave.sqlite" r2-inventory.json private-object-report.json
 
    The object check lists S3 once, compares sizes with the source inventory and database, and reads only the keys with a database SHA-256 to compare the hash. Keep the source inventory private. Missing `tmp/` objects are expected. Extra objects are reported for review. The optional JSON report contains object names and is private. Resolve missing permanent keys and size or hash mismatches before switching.
 
@@ -81,6 +85,7 @@ After native accepts writes, freeze both sides while preserving the native state
     npm run test:native
     npm run build:native
     sh scripts/build-helpers.sh
+    sh scripts/package-native.sh
     node native/test/e2e.mjs
 
 For the end-to-end test, use disposable loopback Qdrant and S3 instances, an empty S3 bucket, and the S3 and Qdrant settings above. `E2E_D1` and `E2E_KV` optionally seed the test from exports. The test creates a temporary state directory and uses fake Telegram and OpenRouter responses. It writes synthetic objects and vectors to the disposable services.

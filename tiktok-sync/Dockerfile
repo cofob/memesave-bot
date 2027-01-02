@@ -19,7 +19,7 @@ RUN apt-get update \
  && useradd -m -u 1000 app \
  && mkdir /data && chown app /data
 
-COPY sync.py /app/sync.py
+COPY --chmod=644 sync.py /app/sync.py
 USER app
 WORKDIR /data
 VOLUME /data

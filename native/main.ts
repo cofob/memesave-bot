@@ -10,9 +10,10 @@ import type { Env } from "../src/env";
 import { readOnly } from "../src/read-only";
 import { SqliteD1 } from "./d1";
 import { migrate } from "./migrate";
-import { migrations } from "./import-d1";
-import { OAuthStore } from "./kv";
-import { Qdrant, qdrantOptions } from "./qdrant";
+import { migrations, runImportD1 } from "./import-d1";
+import { OAuthStore, runImportKv } from "./kv";
+import { Qdrant, qdrantOptions, runImportVectors } from "./qdrant";
+import { runCheckObjects } from "./check-objects";
 import { S3Bucket, s3Options } from "./s3";
 import { JOBS_QUEUE, SqliteQueue, UPLOADS_QUEUE } from "./queue";
 import { Helpers } from "./helpers";
@@ -199,7 +200,23 @@ async function start(values: NodeJS.ProcessEnv) {
   }
 }
 
-start(process.env).catch((error) => {
-  console.error("Startup failed:", (error as Error).message);
-  process.exit(1);
-});
+const [command = "serve", ...args] = process.argv.slice(2);
+if (command === "serve" && !args.length) {
+  start(process.env).catch((error) => {
+    console.error("Startup failed:", (error as Error).message);
+    process.exit(1);
+  });
+} else if (command === "import" || command === "import-kv") {
+  const run = command === "import" ? runImportD1 : runImportKv;
+  if (args.length === 1) {
+    const dir = resolve(process.env.STATE_DIR ?? "./state");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    args.push(join(dir, command === "import" ? "memesave.sqlite" : "oauth.sqlite"));
+  }
+  run(args);
+} else if (command === "import-vectors") await runImportVectors(args);
+else if (command === "check-objects") await runCheckObjects(args);
+else {
+  console.error("Usage: node dist/native.mjs [serve | import | import-kv | import-vectors | check-objects]");
+  process.exitCode = 1;
+}

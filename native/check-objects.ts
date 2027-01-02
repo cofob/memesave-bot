@@ -89,10 +89,10 @@ export async function checkObjects(db: DatabaseSync, bucket: Inventory, source: 
   return { referenced: keys.size, listed: seen.size, expired, missing, missingSource, extra, wrongSize, wrongHash };
 }
 
-if (import.meta.main) {
+export async function runCheckObjects(args: string[]) {
   let db: DatabaseSync | undefined;
   try {
-    const [database, inventory, detail, ...rest] = process.argv.slice(2);
+    const [database, inventory, detail, ...rest] = args;
     if (!database || !inventory || rest.length) throw new Error("Usage: node native/check-objects.ts DATABASE R2_LIST.json [PRIVATE_REPORT.json]");
     const source = sourceInventory(JSON.parse(readFileSync(inventory, "utf8")));
     db = new DatabaseSync(database, { readOnly: true });
@@ -107,3 +107,5 @@ if (import.meta.main) {
     db?.close();
   }
 }
+
+if (import.meta.main) await runCheckObjects(process.argv.slice(2));

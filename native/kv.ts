@@ -97,8 +97,8 @@ export class OAuthStore {
   }
 }
 
-if (import.meta.main) {
-  const [source, target, ...rest] = process.argv.slice(2);
+export function runImportKv(args: string[]) {
+  const [source, target, ...rest] = args;
   if (!source || !target || rest.length) {
     console.error("Usage: node native/kv.ts SOURCE TARGET");
     process.exitCode = 1;
@@ -116,3 +116,5 @@ if (import.meta.main) {
     }
   }
 }
+
+if (import.meta.main) runImportKv(process.argv.slice(2));

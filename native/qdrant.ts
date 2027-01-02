@@ -149,9 +149,9 @@ export async function importVectors(qdrant: Qdrant, source: string) {
   return { imported: count, sampled: samples.length };
 }
 
-if (import.meta.main) {
+export async function runImportVectors(args: string[]) {
   try {
-    const [source, ...rest] = process.argv.slice(2);
+    const [source, ...rest] = args;
     if (!source || rest.length) throw new Error("Usage: node native/qdrant.ts SOURCE.ndjson");
     console.log(await importVectors(new Qdrant(qdrantOptions(process.env)), source));
   } catch (error) {
@@ -159,3 +159,5 @@ if (import.meta.main) {
     process.exitCode = 1;
   }
 }
+
+if (import.meta.main) await runImportVectors(process.argv.slice(2));
