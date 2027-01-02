@@ -10,6 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { importDatabase } from "../import-d1.ts";
 import { OAuthStore } from "../kv.ts";
+import { AwsClient } from "aws4fetch";
+import { s3Options } from "../s3.ts";
 import { Qdrant, qdrantOptions } from "../qdrant.ts";
 
 for (const name of ["QDRANT_URL", "S3_ENDPOINT"]) {
@@ -80,6 +82,15 @@ async function stop() {
 }
 
 try {
+  const s3 = s3Options(process.env);
+  const aws = new AwsClient({ ...s3, service: "s3" });
+  const bucket = s3.endpoint.replace(/\/$/, "") + "/" + encodeURIComponent(s3.bucket);
+  const head = await fetch(await aws.sign(bucket, { method: "HEAD" }), { redirect: "error", signal: AbortSignal.timeout(10_000) });
+  if (head.status === 404) {
+    const created = await fetch(await aws.sign(bucket, { method: "PUT" }), { redirect: "error", signal: AbortSignal.timeout(10_000) });
+    assert.equal(created.ok, true, `S3 CreateBucket: HTTP ${created.status}`);
+  } else assert.equal(head.ok, true, `S3 HeadBucket: HTTP ${head.status}`);
+
   if (process.env.E2E_D1) importDatabase(resolve(process.env.E2E_D1), join(dir, "memesave.sqlite"));
   if (process.env.E2E_KV) {
     const store = new OAuthStore(join(dir, "oauth.sqlite"));
