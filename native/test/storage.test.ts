@@ -8,7 +8,7 @@ import { OAuthStore } from "../kv";
 import { JOBS_QUEUE, SqliteQueue } from "../queue";
 import { S3Bucket } from "../s3";
 import { Qdrant, importVectors } from "../qdrant";
-import { checkObjects } from "../check-objects";
+import { checkObjects, sourceInventory } from "../check-objects";
 
 let dir: string;
 beforeEach(() => {
@@ -169,18 +169,23 @@ it("checks permanent keys, sizes and supplied hashes from the database", async (
       CREATE TABLE zip_imports(id, status);
       CREATE TABLE analyses(id, status);
       INSERT INTO exports VALUES ('expired', 3, 'done');
-      INSERT INTO posts VALUES ('absent', NULL);
+      INSERT INTO posts VALUES ('absent', 'absent-source');
     `);
     db.prepare("INSERT INTO memes VALUES ('video', 4, ?, NULL), ('wrong-size', 2, NULL, NULL), ('wrong-hash', 4, ?, NULL)")
       .run(createHash("sha256").update("data").digest("hex"), "f".repeat(64));
     const bucket = s3(vi.fn(async (input) => {
       const req = input as Request;
       if (!new URL(req.url).searchParams.has("list-type")) return new Response("data");
-      return new Response(`<ListBucketResult>${["video", "extra", "wrong-size", "wrong-hash"].map((key) =>
+      return new Response(`<ListBucketResult>${["video", "extra", "wrong-size", "wrong-hash", "absent-source"].map((key) =>
         `<Contents><Key>${key}</Key><Size>4</Size></Contents>`).join("")}</ListBucketResult>`);
     }) as typeof fetch);
-    expect(await checkObjects(db, bucket)).toEqual({
-      referenced: 5, listed: 4, expired: 1, missing: ["absent"], extra: ["extra"], wrongSize: ["wrong-size"], wrongHash: ["wrong-hash"],
+    const inventory = sourceInventory([
+      { Path: "video", Size: 4 }, { Path: "wrong-size", Size: 3 }, { Path: "wrong-hash", Size: 4 },
+      { Path: "absent", Size: 2 }, { Path: "source-only", Size: 1 },
+    ]);
+    expect(await checkObjects(db, bucket, inventory)).toEqual({
+      referenced: 6, listed: 5, expired: 1, missing: ["absent", "source-only"], missingSource: ["absent-source"],
+      extra: ["extra"], wrongSize: ["wrong-size"], wrongHash: ["wrong-hash"],
     });
   } finally { db.close(); }
 });

@@ -1,6 +1,8 @@
 # memesave-bot
 Save your memes in telegram bot
 
+For a native Linux service and data migration, see [Self-hosting](docs/self-hosting.md).
+
 ## Setup
 
 ```sh

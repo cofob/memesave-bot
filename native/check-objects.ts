@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { S3Bucket, s3Options } from "./s3.ts";
 
@@ -16,7 +16,19 @@ const references = (db: DatabaseSync) => db.prepare(`
   UNION ALL SELECT 'tmp/analysis/' || id || '.json', NULL, NULL FROM analyses WHERE status = 'done'
 `).all() as Reference[];
 
-export async function checkObjects(db: DatabaseSync, bucket: Inventory) {
+export function sourceInventory(input: unknown) {
+  if (!Array.isArray(input)) throw new Error("Expected an rclone lsjson object inventory");
+  const sizes = new Map<string, number>();
+  for (const entry of input) {
+    if (!entry || typeof entry.Path !== "string" || !entry.Path || !Number.isSafeInteger(entry.Size) || entry.Size < 0 || sizes.has(entry.Path)) {
+      throw new Error("Invalid or duplicate entry in the source object inventory");
+    }
+    sizes.set(entry.Path, entry.Size);
+  }
+  return sizes;
+}
+
+export async function checkObjects(db: DatabaseSync, bucket: Inventory, source: ReadonlyMap<string, number>) {
   const keys = new Map<string, { sizes: Set<number>; hashes: Set<string> }>();
   for (const { key, size, sha256 } of references(db)) {
     const expected = keys.get(key) ?? { sizes: new Set<number>(), hashes: new Set<string>() };
@@ -36,11 +48,12 @@ export async function checkObjects(db: DatabaseSync, bucket: Inventory) {
     for (const { key, size } of page.objects) {
       seen.add(key);
       const expected = keys.get(key);
-      if (!expected) {
-        extra.push(key);
-        continue;
+      if (!expected) extra.push(key);
+      const sourceSize = source.get(key);
+      if ((sourceSize !== undefined && size !== sourceSize) || (expected && [...expected.sizes].some((n) => size !== n))) {
+        wrongSize.push(key);
       }
-      if ([...expected.sizes].some((n) => size !== n)) wrongSize.push(key);
+      if (!expected) continue;
       if (expected.hashes.size === 1) hashes.push({ key, hash: expected.hashes.values().next().value! });
       if (expected.hashes.size > 1) wrongHash.push(key);
     }
@@ -48,8 +61,9 @@ export async function checkObjects(db: DatabaseSync, bucket: Inventory) {
   } while (cursor);
 
   const missing: string[] = [];
+  const missingSource = [...keys.keys()].filter((key) => !key.startsWith("tmp/") && !source.has(key));
   let expired = 0;
-  for (const key of keys.keys()) {
+  for (const key of new Set([...keys.keys(), ...source.keys()])) {
     if (seen.has(key)) continue;
     if (key.startsWith("tmp/")) expired++;
     else missing.push(key);
@@ -72,21 +86,22 @@ export async function checkObjects(db: DatabaseSync, bucket: Inventory) {
     }
   };
   await Promise.all(Array.from({ length: 6 }, verify));
-  return { referenced: keys.size, listed: seen.size, expired, missing, extra, wrongSize, wrongHash };
+  return { referenced: keys.size, listed: seen.size, expired, missing, missingSource, extra, wrongSize, wrongHash };
 }
 
 if (import.meta.main) {
   let db: DatabaseSync | undefined;
   try {
-    const [source, detail, ...rest] = process.argv.slice(2);
-    if (!source || rest.length) throw new Error("Usage: node native/check-objects.ts DATABASE [PRIVATE_REPORT.json]");
-    db = new DatabaseSync(source, { readOnly: true });
-    const report = await checkObjects(db, new S3Bucket(s3Options(process.env)));
+    const [database, inventory, detail, ...rest] = process.argv.slice(2);
+    if (!database || !inventory || rest.length) throw new Error("Usage: node native/check-objects.ts DATABASE R2_LIST.json [PRIVATE_REPORT.json]");
+    const source = sourceInventory(JSON.parse(readFileSync(inventory, "utf8")));
+    db = new DatabaseSync(database, { readOnly: true });
+    const report = await checkObjects(db, new S3Bucket(s3Options(process.env)), source);
     if (detail) writeFileSync(detail, JSON.stringify(report, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     console.log(Object.fromEntries(Object.entries(report).map(([k, v]) => [k, Array.isArray(v) ? v.length : v])));
-    if (report.missing.length || report.wrongSize.length || report.wrongHash.length) process.exitCode = 1;
+    if (report.missing.length || report.missingSource.length || report.wrongSize.length || report.wrongHash.length) process.exitCode = 1;
   } catch (error) {
-    console.error("Object check failed:", (error as Error).message);
+    console.error("Object check failed:", error instanceof SyntaxError ? "Invalid inventory JSON" : (error as Error).message);
     process.exitCode = 1;
   } finally {
     db?.close();
