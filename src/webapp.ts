@@ -1,5 +1,6 @@
 import { botApi } from "./botapi";
 import type { User as TgUser } from "grammy/types";
+import { readOnly } from "./read-only";
 import { resolveUser } from "./auth";
 import { ALBUM_FIRST, albumSizes, visible, deleteMeme, deleteMemes, getMeme, getUser, recordUse, storageFull, type Kind, type Meme, type User } from "./db";
 import { insertMeme, type AddedVia } from "./ingest/receive";
@@ -18,7 +19,7 @@ import { getCookie, readSession } from "./session";
 import { TOKEN_PREFIX, tokenUser } from "./tokens";
 import { serveOpenapi } from "./openapi";
 import type { Env } from "./env";
-import { cachedMedia, extOf, fileKey, memeMedia, previewKey, signedQuery, verifyQuery } from "./media";
+import { cachedMedia, extOf, fileKey, mediaResponse, previewKey, signedQuery, verifyQuery } from "./media";
 import { sendAlbum, sendMeme, toInlineResult } from "./search/deliver";
 import { agentSearch } from "./search/agent";
 import { shareLinks } from "./share";
@@ -190,12 +191,12 @@ export async function tagCounts(env: Env, user: User) {
 async function authUser(req: Request, env: Env): Promise<{ user: User; token?: { write: boolean }; via: AddedVia; name?: string } | null> {
   const header = req.headers.get("Authorization") ?? "";
   if (header.startsWith(`Bearer ${TOKEN_PREFIX}`)) {
-    const t = await tokenUser(env.DB, header.slice(7));
+    const t = await tokenUser(env.DB, header.slice(7), !readOnly(env));
     return t && { user: t.user, token: { write: t.write }, via: "api" };
   }
   if (header.startsWith("tma ")) {
     const from = await checkInitData(env.BOT_TOKEN, header.slice(4));
-    const user = from && (await resolveUser(env, from))?.user;
+    const user = from && (readOnly(env) ? await getUser(env.DB, from.id) : (await resolveUser(env, from))?.user);
     return user ? { user, via: "miniapp", name: from.first_name } : null;
   }
   const userId = await readSession(env, getCookie(req, "session"));
@@ -666,11 +667,9 @@ async function handleMedia(req: Request, env: Env, ctx: ExecutionContext, url: U
   return cachedMedia(req, ctx, async () => {
     const meme = await getMeme(env.DB, id);
     if (!meme || (kind === "file" && !fileFits(meme))) return null;
-    // Reading from R2 back-fills Telegram-only memes, so each file is downloaded from Telegram once.
-    const media = await memeMedia(env, meme, kind === "thumb" ? "preview" : "file").catch(() => null);
     const dl = url.searchParams.get("dl"); // batch download: save as a file (the name is not signed, so it is encoded)
-    const disposition: Record<string, string> = dl ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(dl)}` } : {};
-    return media && new Response(media.bytes, { headers: { "Content-Type": media.mime, ...disposition } });
+    const headers = new Headers(dl ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(dl)}` } : {});
+    return mediaResponse(req, env, meme, kind === "thumb" ? "preview" : "file", headers);
   });
 }
 
@@ -688,9 +687,11 @@ async function handlePostMedia(req: Request, env: Env, ctx: ExecutionContext, ur
   if (!key || !(await verifyQuery(env, `${col}|${id}|${key}`, url))) return new Response("Not found", { status: 404 });
   const dl = url.searchParams.get("dl");
   return cachedMedia(req, ctx, async () => {
+    const headers = new Headers({ "Content-Type": col === "clip" ? "video/mp4" : "audio/mpeg" });
+    if (dl) headers.set("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(dl)}`);
+    if (env.STREAM_MEDIA) return env.STREAM_MEDIA(req, key, headers);
     const obj = await env.MEDIA.get(key);
-    const headers: Record<string, string> = { "Content-Type": obj?.httpMetadata?.contentType ?? (col === "clip" ? "video/mp4" : "audio/mpeg") };
-    if (dl) headers["Content-Disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(dl)}`;
+    if (obj?.httpMetadata?.contentType) headers.set("Content-Type", obj.httpMetadata.contentType);
     return obj && new Response(obj.body, { headers });
   });
 }

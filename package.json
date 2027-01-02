@@ -1,17 +1,22 @@
 {
   "name": "memesave-bot",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "bun run build:app && wrangler deploy",
     "test": "vitest run",
+    "test:native": "vitest run --config vitest.native.config.ts",
+    "import:d1": "node native/import-d1.ts",
     "typecheck": "tsc",
     "migrate:local": "wrangler d1 migrations apply memesave --local",
     "migrate:remote": "wrangler d1 migrations apply memesave --remote",
     "setup": "bun scripts/setup.ts",
     "build:app": "vite build --config app/vite.config.ts",
-    "dev:app": "vite --config app/vite.config.ts"
+    "dev:app": "vite --config app/vite.config.ts",
+    "build:native": "npm run build:app && node native/build.mjs",
+    "start:native": "node dist/native.mjs"
   },
   "dependencies": {
     "@cloudflare/containers": "^0.3.7",
@@ -22,7 +27,9 @@
     "fflate": "0.8.2",
     "grammy": "^1.46.0",
     "workers-og": "^0.0.27",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "undici": "7.29.1",
+    "ws": "8.21.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.4.7",
@@ -32,12 +39,14 @@
     "@lucide/svelte": "^1.61.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/node": "^26.6.5",
+    "@types/ws": "8.18.2",
     "echarts": "^6.1.0",
     "minisearch": "^7.2.0",
     "svelte": "^5.57.2",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
     "vitest": "^4.1.0",
-    "wrangler": "^4.152.0"
+    "wrangler": "^4.152.0",
+    "esbuild": "0.28.2"
   }
 }

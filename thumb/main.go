@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,9 +21,18 @@ func main() {
 	http.HandleFunc("POST /clip", clip)
 	http.HandleFunc("POST /mp4", mp4)
 	http.HandleFunc("POST /", thumb)
-	srv := &http.Server{Addr: ":8080"}
+	addr := os.Getenv("THUMB_LISTEN")
+	if addr == "" {
+		addr = ":8080"
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := &http.Server{}
+	fmt.Println(listener.Addr().String())
 	go func() {
-		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+		if err := srv.Serve(listener); err != http.ErrServerClosed {
 			log.Fatal(err)
 		}
 	}()

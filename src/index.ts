@@ -20,6 +20,7 @@ import { serveOpenapi } from "./openapi";
 import { billingNotices } from "./billing";
 import { handleBtcpay } from "./crypto";
 import { expireZipUploads, handleUpload, handleZipCallback } from "./zip";
+import { freezesRequest, readOnly, temporarilyUnavailable } from "./read-only";
 import { handleShare } from "./share";
 import { handleUploads, queueUploads, type UploadJob } from "./search/tgupload";
 
@@ -70,10 +71,16 @@ const app = {
 } satisfies ExportedHandler<Env>;
 
 export default {
-  fetch: (req, env, ctx) => (oauth ??= new OAuthProvider(oauthOptions(env, app))).fetch(req, env, ctx),
-  queue: (batch, env) =>
-    batch.queue === "memesave-tgupload" ? handleUploads(batch as unknown as MessageBatch<UploadJob>, env) : handleBatch(batch, env),
+  fetch: (req, env, ctx) => {
+    if (readOnly(env) && freezesRequest(req)) return temporarilyUnavailable();
+    return (oauth ??= new OAuthProvider(oauthOptions(env, app))).fetch(req, env, ctx);
+  },
+  queue: (batch, env) => {
+    if (readOnly(env)) return batch.retryAll({ delaySeconds: 3600 });
+    return batch.queue === "memesave-tgupload" ? handleUploads(batch as unknown as MessageBatch<UploadJob>, env) : handleBatch(batch, env);
+  },
   async scheduled(_, env) {
+    if (readOnly(env)) return;
     await expireZipUploads(env.DB);
     await expireExports(env.DB);
     await expireAnalyses(env.DB);

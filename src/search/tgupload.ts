@@ -44,7 +44,7 @@ export async function uploadJob(env: Env, api: Api, { userId, memeIds }: UploadJ
   for (const id of memeIds) {
     const m = await getMeme(env.DB, id);
     if (!m || m.user_id !== userId || m.file_id) continue;
-    if (!first) await scheduler.wait(gap);
+    if (!first) await new Promise((resolve) => setTimeout(resolve, gap));
     first = false;
     try {
       await sendMeme(env, api, chatId, m, { disable_notification: true });

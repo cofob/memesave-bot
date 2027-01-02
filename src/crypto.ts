@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { applyPayment, langOfUser, paymentText, planUsd, type ProductKind } from "./billing";
 import { botApi } from "./botapi";
 import { pushBalance } from "./billingbot";
@@ -132,7 +133,7 @@ async function hmacHex(key: string, data: string) {
 
 function sameText(a: string, b: string) {
   const [x, y] = [new TextEncoder().encode(a), new TextEncoder().encode(b)];
-  return x.byteLength === y.byteLength && crypto.subtle.timingSafeEqual(x, y);
+  return x.byteLength === y.byteLength && timingSafeEqual(x, y);
 }
 
 /** BTCPay webhook: verified by BTCPay-Sig; the invoice status is re-read from BTCPay before it is applied. */

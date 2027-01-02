@@ -1,6 +1,18 @@
 # memesave-bot
 Save your memes in telegram bot
 
+## Linux archive
+
+Download the archive for `x86_64` or `aarch64` and verify it against `SHA256SUMS`. Extract it and run `node dist/native.mjs` with Node 26 and FFmpeg installed. Release archives include the web app, Go helpers and migration commands. [Releases](https://github.com/cofob/memesave-bot/releases)
+
+## Container
+
+The images are `ghcr.io/cofob/memesave-bot`, `ghcr.io/cofob/memesave-bot-scraper` and `ghcr.io/cofob/memesave-bot-tiktok-sync`. Use a release version as the tag. The main image includes FFmpeg and stores its SQLite files in `/data` as UID and GID `10001`.
+
+    docker run --env-file memesave.env -v memesave:/data -p 127.0.0.1:8080:8080 ghcr.io/cofob/memesave-bot:VERSION
+
+For settings, the native systemd service and data migration, see [Self-hosting](docs/self-hosting.md).
+
 ## Setup
 
 ```sh

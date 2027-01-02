@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { LIMITS } from "../webapp";
 import type { GallerySource, Item, Listing } from "./gallery";
-import { e621Auth } from "./sources/e621";
+import { e621Auth, e621Listing } from "./sources/e621";
 import { cookieSite, cookiesExpired, siteCookie } from "../cookies";
 
 // The gallery sites (Telegraph, e621, Hentoid sites) are in the scraper service (scraper/, SCRAPER_URL): the site
@@ -37,7 +37,9 @@ export const scraper: GallerySource = {
   name: "scraper",
   match: (url) => HOSTS.test(url.hostname),
   async fetch(env, url, cursor, userId) {
-    const auth = url.hostname.endsWith("e621.net") ? await e621Auth(env, userId) : undefined;
+    const auth = /^(www\.)?e621\.net$/.test(url.hostname) ? await e621Auth(env, userId) : undefined;
+    if (env.DIRECT_E621 && /^(www\.)?e621\.net$/.test(url.hostname)) return e621Listing(env, url, auth);
+    await env.CHECK_PUBLIC_URL?.(url);
     const site = cookieSite(url.hostname);
     const cookie = site && userId ? await siteCookie(env, userId, site) : undefined; // the user's session (pixiv, Fur Affinity)
     const res = await scraperCall(env, "", { url: url.href, cursor, auth, cookie, limits: LIMITS });
@@ -51,8 +53,10 @@ export const scraper: GallerySource = {
   async download(env, item: Item, site, headers) {
     if ("url" in item) {
       // Cloudflare's network first: some CDNs do not answer the scraper host; the scraper is for blocks and pages
-      const direct = await fetch(item.url, { headers }).catch(() => null);
-      if (direct?.ok) return direct;
+      const direct = await (env.PUBLIC_FETCH ?? fetch)(item.url, { headers }).catch(() => null);
+      if (direct?.ok || (site === "e621" && env.DIRECT_E621 && direct)) return direct;
+      if (site === "e621" && env.DIRECT_E621) throw new ScraperError(502, "download");
+      await env.CHECK_PUBLIC_URL?.(new URL(item.url));
     }
     const res = await scraperCall(env, "media", { site, ...("url" in item ? { url: item.url } : { page: item.page }) });
     return res.ok || !res.headers.get("Content-Type")?.includes("json") ? res : new Response(null, { status: (await failure(res)).status });

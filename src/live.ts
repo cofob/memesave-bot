@@ -39,10 +39,15 @@ export class Live extends DurableObject<Env> {
 export const push = (env: Env, userId: number, e: LiveEvent) =>
   env.LIVE.get(env.LIVE.idFromName(String(userId))).send(JSON.stringify(e)).catch(() => {});
 
+export async function liveTicket(env: Env, url: URL) {
+  const id = /^\/app\/live\/(\d+)$/.exec(url.pathname)?.[1];
+  return id && await verifyQuery(env, `live|${id}`, url) ? id : null;
+}
+
 /** GET /app/live/<user id>?e=&s= — the WebSocket of a signed ticket (GET /app/api/live). */
 export async function handleLive(req: Request, env: Env, url: URL) {
-  const id = url.pathname.split("/")[3] ?? "";
-  if (!/^\d+$/.test(id) || !(await verifyQuery(env, `live|${id}`, url))) return new Response("Forbidden", { status: 403 });
+  const id = await liveTicket(env, url);
+  if (!id) return new Response("Forbidden", { status: 403 });
   if (req.headers.get("Upgrade") !== "websocket") return new Response("Upgrade Required", { status: 426 });
   return env.LIVE.get(env.LIVE.idFromName(id)).fetch(req);
 }
