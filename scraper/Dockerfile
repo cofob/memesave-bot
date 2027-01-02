@@ -1,9 +1,10 @@
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
-RUN CGO_ENABLED=0 go build -p 6 -ldflags="-s -w" -o /scraper .
+RUN CGO_ENABLED=0 GOARCH=$TARGETARCH go build -p 6 -ldflags="-s -w" -o /scraper .
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates fonts-liberation && rm -rf /var/lib/apt/lists/* \
