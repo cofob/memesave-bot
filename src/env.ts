@@ -8,6 +8,11 @@ import type { Live } from "./live";
 
 export interface Env {
   READ_ONLY?: string;
+  PUBLIC_FETCH?: typeof fetch; // native guarded fetch for external URLs
+  CHECK_PUBLIC_URL?: (url: URL) => Promise<unknown>;
+  DIRECT_E621?: boolean;
+  PRESIGN_MEDIA?: (key: string, ttl: number) => Promise<string>;
+  STREAM_MEDIA?: (req: Request, key: string, headers: Headers) => Promise<Response | null>;
   DB: D1Database;
   VECTORS: Vectorize;
   MEDIA: R2Bucket; // permanent copies of all media; "tmp/" expires after 7 days

@@ -5,7 +5,8 @@ import { albumMemes } from "./channels";
 import type { Meme } from "./db";
 import type { Env } from "./env";
 import { esc, langOf, t, type Key, type Lang } from "./i18n";
-import { cachedMedia, extOf, memeMedia, toDataUrl } from "./media";
+import { cachedMedia, extOf, mediaResponse, memeMedia, toDataUrl } from "./media";
+import { readOnly } from "./read-only";
 import { CSS } from "./uploadpage";
 import { fileFits } from "./webapp";
 
@@ -40,8 +41,7 @@ export async function handleShare(req: Request, env: Env, ctx: ExecutionContext)
   if (kind === "page") return page(env, meme, langOf({ language_code: req.headers.get("Accept-Language") ?? undefined }), await comicPages(env, meme));
   return cachedMedia(req, ctx, async () => {
     if (kind === "og") return ogImage(env, meme);
-    const media = await memeMedia(env, meme, "file").catch(() => null);
-    return media && new Response(media.bytes, { headers: { "Content-Type": media.mime, ...(meme.porn ? { "X-Robots-Tag": "noindex" } : {}) } });
+    return mediaResponse(req, env, meme, "file", new Headers(meme.porn ? { "X-Robots-Tag": "noindex" } : {}));
   }, kind === "og" ? 86400 : 3600);
 }
 
@@ -50,6 +50,7 @@ async function comicPages(env: Env, m: Meme) {
   const pages = await albumMemes(env.DB, m.id);
   if (pages[0]?.album_layout !== "comic" || pages[0].id !== m.id) return [];
   // One query for all pages without a share id (a big comic has hundreds).
+  if (readOnly(env)) return pages.filter((page) => page.share_id);
   const ids = pages.filter((p) => !p.share_id).map((p) => p.id);
   if (ids.length) {
     const { results } = await env.DB.prepare(

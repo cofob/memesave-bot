@@ -25,8 +25,12 @@ const pointId = (id: string) => {
 
 export class Qdrant {
   private base: string;
+  private options: Options;
+  private transport: typeof fetch;
 
-  constructor(private options: Options, private transport = globalThis.fetch) {
+  constructor(options: Options, transport = globalThis.fetch) {
+    this.options = options;
+    this.transport = transport;
     this.base = `${options.url.replace(/\/$/, "")}/collections/${encodeURIComponent(options.collection)}`;
   }
 

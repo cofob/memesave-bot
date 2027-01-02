@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { AwsClient } from "aws4fetch";
+import { requestSignal } from "./request-context.ts";
 
 type Body = ReadableStream | ArrayBuffer | ArrayBufferView | string | null | Blob;
 type Options = { endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string };
@@ -65,8 +66,10 @@ function object(response: Response, key: string, sourceSize?: number) {
 export class S3Bucket {
   private base: string;
   private signer: AwsClient;
+  private transport: typeof fetch;
 
-  constructor(options: Options, private readonly transport = globalThis.fetch) {
+  constructor(options: Options, transport = globalThis.fetch) {
+    this.transport = transport;
     const endpoint = new URL(options.endpoint);
     if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
       throw new Error("Invalid S3_ENDPOINT");
@@ -83,10 +86,12 @@ export class S3Bucket {
     return url;
   }
 
-  private async request(method: string, key?: string, params?: Record<string, string>, headers?: Headers, body?: BodyInit, absent = false) {
+  private async request(method: string, key?: string, params?: Record<string, string>, headers?: Headers, body?: BodyInit, absent = false, rangeError = false) {
     const signed = await this.signer.sign(this.url(key, params), { method, headers, body });
-    const res = await this.transport(signed, { redirect: "error", signal: AbortSignal.timeout(300_000) });
-    if (res.ok) return res;
+    const timeout = AbortSignal.timeout(300_000);
+    const inbound = requestSignal.getStore();
+    const res = await this.transport(signed, { redirect: "error", signal: inbound ? AbortSignal.any([inbound, timeout]) : timeout });
+    if (res.ok || (rangeError && res.status === 416)) return res;
     await res.body?.cancel();
     if (absent && res.status === 404) return null;
     throw new Error(`S3 ${method} failed (HTTP ${res.status})`);
@@ -108,6 +113,22 @@ export class S3Bucket {
       json: <T>() => response.json() as Promise<T>,
       range: response.headers.get("content-range"),
     };
+  }
+
+  async streamMedia(req: Request, key: string, headers: Headers) {
+    const range = req.headers.get("Range");
+    const partial = range && /^bytes=(?:\d+-\d*|-\d+)$/.test(range) && !req.headers.has("If-Range");
+    const upstream = await this.request("GET", key, undefined, partial ? new Headers({ Range: range }) : undefined, undefined, true, true);
+    if (!upstream) return null;
+    const out = new Headers(headers);
+    const type = upstream.headers.get("Content-Type");
+    if (type) out.set("Content-Type", type);
+    out.set("Accept-Ranges", "bytes");
+    for (const header of ["Content-Length", "Content-Range", "ETag", "Last-Modified"]) {
+      const value = upstream.headers.get(header);
+      if (value) out.set(header, value);
+    }
+    return new Response(upstream.body, { status: upstream.status, headers: out });
   }
 
   async head(key: string) {

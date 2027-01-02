@@ -123,12 +123,13 @@ export async function cachedMedia(
   load: () => Promise<Response | null>,
   maxAge = Math.max(0, Number(new URL(req.url).searchParams.get("e")) - Math.floor(Date.now() / 1000)),
 ): Promise<Response> {
-  const hit = await caches.default.match(req);
+  const cache = !req.headers.has("Range") && typeof caches !== "undefined" ? caches.default : undefined;
+  const hit = await cache?.match(req);
   if (hit) return hit;
   const res = await load();
   if (!res) return new Response("Not found", { status: 404 });
-  res.headers.set("Cache-Control", `public, max-age=${maxAge}, immutable`);
-  ctx.waitUntil(caches.default.put(req, res.clone()));
+  if (res.status === 200 || res.status === 206) res.headers.set("Cache-Control", `public, max-age=${maxAge}, immutable`);
+  if (cache && res.status === 200) ctx.waitUntil(cache.put(req, res.clone()));
   return res;
 }
 
@@ -157,7 +158,37 @@ export async function serveMedia(req: Request, env: Env, ctx: ExecutionContext) 
   return cachedMedia(req, ctx, async () => {
     const m = await env.DB.prepare("SELECT * FROM memes WHERE id = ?").bind(id).first<Meme>();
     if (!m) return null;
-    const media = await memeMedia(env, m, variant).catch(() => null);
-    return media && new Response(media.bytes, { headers: { "Content-Type": media.mime } });
+    return mediaResponse(req, env, m, variant);
   });
+}
+
+/** Stream stored media when the platform supports it. Telegram-only media has to be downloaded first. */
+export async function mediaResponse(req: Request, env: Env, meme: MediaMeme, variant: Variant, headers = new Headers()) {
+  const v = variantOf(meme, variant);
+  const objectKey = v === "file" ? meme.r2_file : meme.r2_preview;
+  if (env.STREAM_MEDIA && objectKey) {
+    headers.set("Content-Type", fallbackMime(meme, v));
+    const response = await env.STREAM_MEDIA(req, objectKey, headers);
+    if (response) return response;
+  }
+  const media = await memeMedia(env, meme, variant).catch(() => null);
+  if (!media) return null;
+  headers.set("Content-Type", media.mime);
+  const range = !req.headers.has("If-Range") && /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("Range") ?? "");
+  if (range && (range[1] || range[2])) {
+    const size = media.bytes.byteLength;
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    headers.set("Accept-Ranges", "bytes");
+    if (end < start || start >= size) {
+      headers.set("Content-Range", `bytes */${size}`);
+      return new Response(null, { status: 416, headers });
+    }
+    headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
+    headers.set("Content-Length", String(end - start + 1));
+    return new Response(media.bytes.slice(start, end + 1), { status: 206, headers });
+  }
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Content-Length", String(media.bytes.byteLength));
+  return new Response(media.bytes, { headers });
 }

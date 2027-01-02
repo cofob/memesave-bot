@@ -70,13 +70,13 @@ async function applyFilters(env: Env, userId: number, memes: Meme[], f?: Filters
 }
 
 /** The uploaded file from a URL or base64 data; a string is an error. */
-async function uploadFile(a: { url?: string; data?: string; mime_type?: string; filename?: string }): Promise<File | string> {
+async function uploadFile(env: Env, a: { url?: string; data?: string; mime_type?: string; filename?: string }): Promise<File | string> {
   if (!a.url === !a.data) return "give exactly one of url or data";
   let bytes: ArrayBuffer;
   let mime = a.mime_type;
   if (a.url) {
     if (new URL(a.url).protocol !== "https:") return "url must be https";
-    const res = await fetch(a.url);
+    const res = await (env.PUBLIC_FETCH ?? fetch)(a.url);
     if (!res.ok) return `download failed: HTTP ${res.status}`;
     if (Number(res.headers.get("Content-Length")) > LIMITS.video) return "file too large";
     bytes = await res.arrayBuffer();
@@ -89,9 +89,9 @@ async function uploadFile(a: { url?: string; data?: string; mime_type?: string; 
 }
 
 /** An audio file from an https URL; a string is an error. */
-async function audioFile(url: string): Promise<File | string> {
+async function audioFile(env: Env, url: string): Promise<File | string> {
   if (new URL(url).protocol !== "https:") return "audio_url must be https";
-  const res = await fetch(url);
+  const res = await (env.PUBLIC_FETCH ?? fetch)(url);
   if (!res.ok) return `audio download failed: HTTP ${res.status}`;
   const file = new File([await res.arrayBuffer()], "audio", { type: res.headers.get("Content-Type")?.split(";")[0].trim() ?? "" });
   return audioError(file) ?? file;
@@ -277,10 +277,10 @@ function buildServer(env: Env, user: User, scopes: string[]) {
     async (a) => {
       const denied = await gate();
       if (denied) return denied;
-      const file = await uploadFile(a);
+      const file = await uploadFile(env, a);
       if (typeof file === "string") return fail(file);
       if (a.audio_url && kindOf(file.type) !== "photo") return fail("audio is only for photos");
-      const audio = a.audio_url ? await audioFile(a.audio_url) : null;
+      const audio = a.audio_url ? await audioFile(env, a.audio_url) : null;
       if (typeof audio === "string") return fail(audio);
       const res = await saveUpload(env, user, file, { description: a.description && toDescription(a.description, ""), via: "mcp" });
       if ("error" in res) return fail(res.error);
@@ -313,7 +313,7 @@ function buildServer(env: Env, user: User, scopes: string[]) {
     async ({ id, audio_url }) => {
       const m = await own(id);
       if (!m) return fail("meme not found");
-      const audio = audio_url ? await audioFile(audio_url) : null;
+      const audio = audio_url ? await audioFile(env, audio_url) : null;
       if (typeof audio === "string") return fail(audio);
       const error = await attachAudio(env, m, audio);
       return error ? fail(error) : ok({ ok: true });

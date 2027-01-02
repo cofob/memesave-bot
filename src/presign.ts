@@ -6,6 +6,7 @@ import type { Env } from "./env";
  * that cannot reach Cloudflare-hosted Worker URLs (Vertex batch) can read it. Null without R2 API keys.
  */
 export async function presignedR2Url(env: Env, key: string, ttlSeconds: number): Promise<string | null> {
+  if (env.PRESIGN_MEDIA) return env.PRESIGN_MEDIA(key, ttlSeconds);
   if (!env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY || !env.R2_ACCOUNT_ID) return null;
   const client = new AwsClient({
     accessKeyId: env.R2_ACCESS_KEY_ID,

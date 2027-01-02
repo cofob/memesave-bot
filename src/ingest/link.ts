@@ -36,9 +36,14 @@ const kindOfMime = (mime: string): Kind | null =>
 const kindOfName = (name = ""): Kind | null =>
   /\.gif$/i.test(name) ? "animation" : /\.(jpe?g|png|webp)$/i.test(name) ? "photo" : /\.(mp4|webm|mov)$/i.test(name) ? "video" : null;
 
+const cobaltMedia = (env: Env, url: string) =>
+  env.PUBLIC_FETCH && env.COBALT_URL && new URL(url).origin === new URL(env.COBALT_URL).origin
+    ? fetch(url, { redirect: "error" }) // the configured cobalt instance can serve its own tunnels
+    : (env.PUBLIC_FETCH ?? fetch)(url);
+
 /** Downloads one photo/video/GIF; `hint` is the kind when the server sends no media Content-Type. */
-async function download(url: string, hint: Kind | null): Promise<Item> {
-  const res = await fetch(url);
+async function download(env: Env, url: string, hint: Kind | null): Promise<Item> {
+  const res = await cobaltMedia(env, url);
   if (!res.ok) throw new Error(`download ${res.status} ${url}`);
   if (Number(res.headers.get("Content-Length")) > UPLOAD_MAX) throw new Error(`too large: ${url}`);
   const mime = res.headers.get("Content-Type")?.split(";")[0] ?? "";
@@ -50,8 +55,8 @@ async function download(url: string, hint: Kind | null): Promise<Item> {
 }
 
 /** Downloads the audio of a photo post. */
-async function downloadAudio(url: string) {
-  const res = await fetch(url);
+async function downloadAudio(env: Env, url: string) {
+  const res = await cobaltMedia(env, url);
   if (!res.ok) throw new Error(`download ${res.status} ${url}`);
   const mime = res.headers.get("Content-Type")?.split(";")[0] || "audio/mpeg";
   const bytes = new Uint8Array(await res.arrayBuffer());
@@ -70,6 +75,7 @@ type CobaltReply = {
 
 /** Media of `url` from the cobalt API (COBALT_URL, the public instance by default). */
 export async function cobalt(env: Env, url: string): Promise<Fetched> {
+  await env.CHECK_PUBLIC_URL?.(new URL(url));
   const auth: Record<string, string> = env.COBALT_API_KEY ? { Authorization: `Api-Key ${env.COBALT_API_KEY}` } : {};
   const res = await fetch(env.COBALT_URL ?? "https://api.cobalt.tools/", {
     method: "POST",
@@ -80,11 +86,11 @@ export async function cobalt(env: Env, url: string): Promise<Fetched> {
   const r = await res.json<CobaltReply>();
   const kinds = { photo: "photo", video: "video", gif: "animation" } as const;
   if (r.picker) {
-    const items = await Promise.all(r.picker.map((p) => download(p.url, kinds[p.type])));
-    const audio = r.audio && items.some((i) => i.kind === "photo") ? await downloadAudio(r.audio).catch((e) => (console.error("audio download failed", e), undefined)) : undefined;
+    const items = await Promise.all(r.picker.map((p) => download(env, p.url, kinds[p.type])));
+    const audio = r.audio && items.some((i) => i.kind === "photo") ? await downloadAudio(env, r.audio).catch((e) => (console.error("audio download failed", e), undefined)) : undefined;
     return { source: url, items, audio };
   }
-  if (r.url) return { source: url, items: [await download(r.url, kindOfName(r.filename))] };
+  if (r.url) return { source: url, items: [await download(env, r.url, kindOfName(r.filename))] };
   throw new Error(`cobalt: ${r.error?.code ?? r.status}`);
 }
 

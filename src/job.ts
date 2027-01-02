@@ -1,8 +1,8 @@
 import { Container, type StopParams } from "@cloudflare/containers";
 import type { Env } from "./env";
 
-const EXIT_RESTART = 75; // container/main.go exits with it on SIGTERM
-const MAX_RESTARTS = 3;
+export const EXIT_RESTART = 75; // container/main.go exits with it on SIGTERM
+export const MAX_RESTARTS = 3;
 
 /**
  * One-shot job container: runs one job and exits. `sleepAfter` is the hard timeout. A platform rollout
